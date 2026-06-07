@@ -112,8 +112,23 @@ final class CameraControlModel: ObservableObject {
     }
 
     func oneShotAutoFocus() {
-        setAutoFocus(true)
+        let previousAutoFocus = autoFocusEnabled
         runUVCSet(control: "auto-focus", value: "1")
+        status = "One-shot autofocus triggered."
+
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(900))
+            await MainActor.run {
+                guard let self else { return }
+                self.runUVCSet(control: "auto-focus", value: previousAutoFocus ? "1" : "0")
+                if !previousAutoFocus {
+                    self.applyManualFocus()
+                }
+                self.status = previousAutoFocus
+                    ? "One-shot autofocus complete. Autofocus restored on."
+                    : "One-shot autofocus complete. Manual focus restored."
+            }
+        }
     }
 
     func applyCurrentSettings() {
