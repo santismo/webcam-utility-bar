@@ -36,6 +36,7 @@ final class CameraControlModel: ObservableObject {
     @Published var autoFocusEnabled = true
     @Published var status = "Requesting camera access..."
     @Published private(set) var session = AVCaptureSession()
+    @Published private(set) var isPreviewRunning = false
     @Published private(set) var uvcAvailable = false
     @Published private(set) var controls: [UVCControl] = []
 
@@ -71,7 +72,6 @@ final class CameraControlModel: ObservableObject {
         }
 
         refreshDevices()
-        configurePreviewSession()
         applyCurrentSettings()
     }
 
@@ -93,9 +93,29 @@ final class CameraControlModel: ObservableObject {
     func selectDevice(_ id: String) {
         selectedDeviceID = id
         UserDefaults.standard.set(id, forKey: selectedDeviceKey)
-        configurePreviewSession()
+        if isPreviewRunning {
+            configurePreviewSession()
+        }
         loadControls()
         applyCurrentSettings()
+    }
+
+    func startPreview() {
+        guard !isPreviewRunning else { return }
+        isPreviewRunning = true
+        configurePreviewSession()
+    }
+
+    func stopPreview() {
+        guard isPreviewRunning else { return }
+        isPreviewRunning = false
+        let session = session
+        sessionQueue.async {
+            session.stopRunning()
+            session.beginConfiguration()
+            session.inputs.forEach { session.removeInput($0) }
+            session.commitConfiguration()
+        }
     }
 
     func setAutoFocus(_ enabled: Bool) {
@@ -268,6 +288,7 @@ final class CameraControlModel: ObservableObject {
     }
 
     private func configurePreviewSession() {
+        guard isPreviewRunning else { return }
         let selectedID = selectedDeviceID
         let device = selectedDevice
         let session = session
@@ -570,6 +591,12 @@ struct PreviewWindow: View {
                 .background(Color(nsColor: .windowBackgroundColor))
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .onAppear {
+            model.startPreview()
+        }
+        .onDisappear {
+            model.stopPreview()
+        }
     }
 }
 
@@ -585,6 +612,10 @@ struct CameraPreview: NSViewRepresentable {
 
     func updateNSView(_ nsView: PreviewHostView, context: Context) {
         nsView.previewLayer.session = session
+    }
+
+    static func dismantleNSView(_ nsView: PreviewHostView, coordinator: ()) {
+        nsView.previewLayer.session = nil
     }
 }
 
