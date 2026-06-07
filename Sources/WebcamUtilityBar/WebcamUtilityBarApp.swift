@@ -117,16 +117,16 @@ final class CameraControlModel: ObservableObject {
         status = "One-shot autofocus triggered."
 
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(900))
+            try? await Task.sleep(for: .milliseconds(1200))
             await MainActor.run {
                 guard let self else { return }
-                self.runUVCSet(control: "auto-focus", value: previousAutoFocus ? "1" : "0")
                 if !previousAutoFocus {
-                    self.applyManualFocus()
+                    self.syncManualFocusFromCamera()
                 }
+                self.runUVCSet(control: "auto-focus", value: previousAutoFocus ? "1" : "0")
                 self.status = previousAutoFocus
                     ? "One-shot autofocus complete. Autofocus restored on."
-                    : "One-shot autofocus complete. Manual focus restored."
+                    : "One-shot autofocus complete. Focus position held."
             }
         }
     }
@@ -188,6 +188,19 @@ final class CameraControlModel: ObservableObject {
             updateControl(focus.name) { item in
                 item.current = item.minimum + focusPosition * (item.maximum - item.minimum)
             }
+        }
+    }
+
+    private func syncManualFocusFromCamera() {
+        guard let focus = controls.first(where: { $0.name == "focus-abs" }) else { return }
+        let detail = runUVC(arguments: ["-I", "0", "-S", focus.name])
+        guard let current = parseNumber("current-value", in: detail) else { return }
+        updateControl(focus.name) { item in
+            item.current = current
+        }
+        if let updatedFocus = controls.first(where: { $0.name == "focus-abs" }) {
+            focusPosition = updatedFocus.normalizedValue
+            UserDefaults.standard.set(focusPosition, forKey: focusKey)
         }
     }
 
@@ -397,6 +410,11 @@ struct CameraControlView: View {
     @ObservedObject var model: CameraControlModel
     @Environment(\.openWindow) private var openWindow
     var opaqueBackground = false
+    var showsPreviewButton = true
+
+    private let actionColumns = [
+        GridItem(.adaptive(minimum: 92), spacing: 8)
+    ]
 
     var body: some View {
         ScrollView {
@@ -441,35 +459,36 @@ struct CameraControlView: View {
             }
             .disabled(model.autoFocusEnabled || !model.uvcAvailable)
 
-            HStack(spacing: 8) {
-                Button("Preview") {
-                    openWindow(id: "preview")
+            LazyVGrid(columns: actionColumns, alignment: .leading, spacing: 8) {
+                if showsPreviewButton {
+                    Button("Preview") {
+                        openWindow(id: "preview")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(minWidth: 74)
 
                 Button("One-Shot AF") {
                     model.oneShotAutoFocus()
                 }
                 .disabled(!model.uvcAvailable)
-                .frame(minWidth: 98)
+                .frame(maxWidth: .infinity)
 
                 Button("Apply") {
                     model.applyCurrentSettings()
                 }
                 .disabled(!model.uvcAvailable)
-                .frame(minWidth: 66)
+                .frame(maxWidth: .infinity)
 
                 Button("Reset") {
                     model.resetSettings()
                 }
                 .disabled(!model.uvcAvailable)
-                .frame(minWidth: 66)
-
-                Spacer()
+                .frame(maxWidth: .infinity)
 
                 Button("Quit") {
                     NSApp.terminate(nil)
                 }
+                .frame(maxWidth: .infinity)
             }
 
             Divider()
@@ -546,7 +565,7 @@ struct PreviewWindow: View {
 
             Divider()
 
-            CameraControlView(model: model, opaqueBackground: true)
+            CameraControlView(model: model, opaqueBackground: true, showsPreviewButton: false)
                 .frame(width: 400)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
